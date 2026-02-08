@@ -132,6 +132,9 @@ function coercePayload(payload: UnknownRecord) {
   ) {
     delete next.allowUnsafeExternalContent;
   }
+  if ("persistSession" in next && typeof next.persistSession !== "boolean") {
+    delete next.persistSession;
+  }
   return next;
 }
 

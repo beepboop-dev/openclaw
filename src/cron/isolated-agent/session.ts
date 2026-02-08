@@ -7,6 +7,7 @@ export function resolveCronSession(params: {
   sessionKey: string;
   nowMs: number;
   agentId: string;
+  persistSession?: boolean;
 }) {
   const sessionCfg = params.cfg.session;
   const storePath = resolveStorePath(sessionCfg?.store, {
@@ -14,8 +15,9 @@ export function resolveCronSession(params: {
   });
   const store = loadSessionStore(storePath);
   const entry = store[params.sessionKey];
-  const sessionId = crypto.randomUUID();
-  const systemSent = false;
+  const canReuse = params.persistSession === true && entry?.sessionId;
+  const sessionId = canReuse ? entry.sessionId : crypto.randomUUID();
+  const systemSent = canReuse ? (entry.systemSent ?? false) : false;
   const sessionEntry: SessionEntry = {
     sessionId,
     updatedAt: params.nowMs,
@@ -32,5 +34,5 @@ export function resolveCronSession(params: {
     displayName: entry?.displayName,
     skillsSnapshot: entry?.skillsSnapshot,
   };
-  return { storePath, store, sessionEntry, systemSent, isNewSession: true };
+  return { storePath, store, sessionEntry, systemSent, isNewSession: !canReuse };
 }

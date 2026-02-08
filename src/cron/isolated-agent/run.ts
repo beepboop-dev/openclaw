@@ -211,6 +211,8 @@ export async function runCronIsolatedAgentTurn(params: {
     sessionKey: agentSessionKey,
     agentId,
     nowMs: now,
+    persistSession:
+      params.job.payload.kind === "agentTurn" ? params.job.payload.persistSession : undefined,
   });
   const runSessionId = cronSession.sessionEntry.sessionId;
   const runSessionKey = baseSessionKey.startsWith("cron:")

@@ -35,6 +35,7 @@ export type CronPayload =
       channel?: CronMessageChannel;
       to?: string;
       bestEffortDeliver?: boolean;
+      persistSession?: boolean;
     };
 
 export type CronPayloadPatch =
@@ -50,6 +51,7 @@ export type CronPayloadPatch =
       channel?: CronMessageChannel;
       to?: string;
       bestEffortDeliver?: boolean;
+      persistSession?: boolean;
     };
 
 export type CronJobState = {
