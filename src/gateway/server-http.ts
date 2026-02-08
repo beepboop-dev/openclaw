@@ -31,6 +31,7 @@ import {
   getHookChannelError,
   type HookMessageChannel,
   type HooksConfigResolved,
+  normalizeAgentWebhookPayload,
   normalizeAgentPayload,
   normalizeHookHeaders,
   normalizeWakePayload,
@@ -62,6 +63,11 @@ type HookDispatchers = {
     timeoutSeconds?: number;
     allowUnsafeExternalContent?: boolean;
   }) => string;
+  dispatchAgentWebhookEvent: (value: {
+    agentId: string;
+    text: string;
+    mode: "now" | "next-heartbeat";
+  }) => { ok: true; sessionKey: string; agentId: string } | { ok: false; error: string };
 };
 
 function sendJson(res: ServerResponse, status: number, body: unknown) {
@@ -135,7 +141,15 @@ export function createHooksRequestHandler(
     logHooks: SubsystemLogger;
   } & HookDispatchers,
 ): HooksRequestHandler {
-  const { getHooksConfig, bindHost, port, logHooks, dispatchAgentHook, dispatchWakeHook } = opts;
+  const {
+    getHooksConfig,
+    bindHost,
+    port,
+    logHooks,
+    dispatchAgentHook,
+    dispatchWakeHook,
+    dispatchAgentWebhookEvent,
+  } = opts;
   return async (req, res) => {
     const hooksConfig = getHooksConfig();
     if (!hooksConfig) {
@@ -209,6 +223,34 @@ export function createHooksRequestHandler(
       }
       const runId = dispatchAgentHook(normalized.value);
       sendJson(res, 202, { ok: true, runId });
+      return true;
+    }
+
+    const segments = subPath.split("/").filter(Boolean);
+    if (segments[0] === "agents") {
+      if (segments.length !== 2) {
+        res.statusCode = 404;
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.end("Not Found");
+        return true;
+      }
+      const agentIdRaw = segments[1] ?? "";
+      const normalized = normalizeAgentWebhookPayload(payload as Record<string, unknown>);
+      if (!normalized.ok) {
+        sendJson(res, 400, { ok: false, error: normalized.error });
+        return true;
+      }
+      const text = `Webhook event: ${normalized.value.event} - ${JSON.stringify(normalized.value.data)}`;
+      const dispatched = dispatchAgentWebhookEvent({ agentId: agentIdRaw, text, mode: "now" });
+      if (!dispatched.ok) {
+        sendJson(res, 404, { ok: false, error: dispatched.error });
+        return true;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        agentId: dispatched.agentId,
+        sessionKey: dispatched.sessionKey,
+      });
       return true;
     }
 

@@ -231,3 +231,22 @@ export function normalizeAgentPayload(
     },
   };
 }
+
+export function normalizeAgentWebhookPayload(
+  payload: Record<string, unknown>,
+):
+  | { ok: true; value: { event: string; data: Record<string, unknown> } }
+  | { ok: false; error: string } {
+  const event = typeof payload.event === "string" ? payload.event.trim() : "";
+  if (!event) {
+    return { ok: false, error: "event required" };
+  }
+  const dataRaw = payload.data;
+  if (dataRaw === undefined) {
+    return { ok: true, value: { event, data: {} } };
+  }
+  if (typeof dataRaw !== "object" || dataRaw === null || Array.isArray(dataRaw)) {
+    return { ok: false, error: "data must be an object" };
+  }
+  return { ok: true, value: { event, data: dataRaw as Record<string, unknown> } };
+}

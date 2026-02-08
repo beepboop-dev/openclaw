@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { resolveMainSessionKeyFromConfig } from "../config/sessions.js";
-import { drainSystemEvents, peekSystemEvents } from "../infra/system-events.js";
+import { resolveAgentMainSessionKey, resolveMainSessionKeyFromConfig } from "../config/sessions.js";
+import {
+  drainSystemEvents,
+  peekSystemEvents,
+  resetSystemEventsForTest,
+} from "../infra/system-events.js";
 import {
   cronIsolatedRun,
   getFreePort,
@@ -149,6 +153,71 @@ describe("gateway server hooks", () => {
         body: "{",
       });
       expect(resBadJson.status).toBe(400);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("routes webhook events to a specific agent via /hooks/agents/:agentId", async () => {
+    testState.hooksConfig = { enabled: true, token: "hook-secret" };
+    testState.agentsConfig = {
+      list: [{ id: "ops", default: true }, { id: "beta" }],
+    };
+    resetSystemEventsForTest();
+    const port = await getFreePort();
+    const server = await startGatewayServer(port);
+    try {
+      const betaSessionKey = resolveAgentMainSessionKey({
+        cfg: { session: { mainKey: "main" } },
+        agentId: "beta",
+      });
+
+      const res = await fetch(`http://127.0.0.1:${port}/hooks/agents/beta`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer hook-secret",
+        },
+        body: JSON.stringify({
+          event: "payment.completed",
+          data: { amount: 2900, email: "john@example.com" },
+        }),
+      });
+      expect(res.status).toBe(200);
+
+      const events = peekSystemEvents(betaSessionKey);
+      expect(
+        events.some((e) =>
+          e.includes(
+            'Webhook event: payment.completed - {"amount":2900,"email":"john@example.com"}',
+          ),
+        ),
+      ).toBe(true);
+      drainSystemEvents(betaSessionKey);
+
+      const resUnknown = await fetch(`http://127.0.0.1:${port}/hooks/agents/unknown`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer hook-secret",
+        },
+        body: JSON.stringify({ event: "x", data: {} }),
+      });
+      expect(resUnknown.status).toBe(404);
+
+      const resBad = await fetch(`http://127.0.0.1:${port}/hooks/agents/beta`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer hook-secret",
+        },
+        body: JSON.stringify({ data: {} }),
+      });
+      expect(resBad.status).toBe(400);
+      expect(peekSystemEvents(betaSessionKey).length).toBe(0);
+
+      // Sanity: main session key should be unaffected.
+      expect(peekSystemEvents(resolveMainSessionKeyFromConfig()).length).toBe(0);
     } finally {
       await server.close();
     }

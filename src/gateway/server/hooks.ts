@@ -3,11 +3,14 @@ import type { CliDeps } from "../../cli/deps.js";
 import type { CronJob } from "../../cron/types.js";
 import type { createSubsystemLogger } from "../../logging/subsystem.js";
 import type { HookMessageChannel, HooksConfigResolved } from "../hooks.js";
+import { listAgentIds } from "../../agents/agent-scope.js";
 import { loadConfig } from "../../config/config.js";
+import { resolveAgentMainSessionKey } from "../../config/sessions.js";
 import { resolveMainSessionKeyFromConfig } from "../../config/sessions.js";
 import { runCronIsolatedAgentTurn } from "../../cron/isolated-agent.js";
 import { requestHeartbeatNow } from "../../infra/heartbeat-wake.js";
 import { enqueueSystemEvent } from "../../infra/system-events.js";
+import { normalizeAgentId } from "../../routing/session-key.js";
 import { createHooksRequestHandler } from "../server-http.js";
 
 type SubsystemLogger = ReturnType<typeof createSubsystemLogger>;
@@ -27,6 +30,25 @@ export function createGatewayHooksRequestHandler(params: {
     if (value.mode === "now") {
       requestHeartbeatNow({ reason: "hook:wake" });
     }
+  };
+
+  const dispatchAgentWebhookEvent = (value: {
+    agentId: string;
+    text: string;
+    mode: "now" | "next-heartbeat";
+  }): { ok: true; sessionKey: string; agentId: string } | { ok: false; error: string } => {
+    const cfg = loadConfig();
+    const agentId = normalizeAgentId(value.agentId);
+    const agentIds = listAgentIds(cfg);
+    if (!agentIds.includes(agentId)) {
+      return { ok: false, error: `Unknown agent id "${agentId}" (not in agents.list).` };
+    }
+    const sessionKey = resolveAgentMainSessionKey({ cfg, agentId });
+    enqueueSystemEvent(value.text, { sessionKey });
+    if (value.mode === "now") {
+      requestHeartbeatNow({ reason: `hook:webhook:${agentId}` });
+    }
+    return { ok: true, sessionKey, agentId };
   };
 
   const dispatchAgentHook = (value: {
@@ -110,6 +132,7 @@ export function createGatewayHooksRequestHandler(params: {
     port,
     logHooks,
     dispatchAgentHook,
+    dispatchAgentWebhookEvent,
     dispatchWakeHook,
   });
 }
